@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Error {{ code }}{% endblock %}
+{% block content %}
+<div class="se-page-head">
+  <div class="se-page-head-main">
+    <h1 class="se-title se-data text-danger">{{ code }}</h1>
+  </div>
+</div>
+<p class="lead">{{ message }}</p>
+<p><a href="{{ url_for('index') }}">Back to start</a></p>
+{% endblock %}

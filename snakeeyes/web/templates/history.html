@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}History{% endblock %}
+{% block content %}
+<div class="se-page-head">
+  <div class="se-page-head-main">
+    <h1 class="se-title">Scan history</h1>
+  </div>
+</div>
+{% if scans %}
+<div class="card se-card">
+  <div class="se-panel-head"><h2 class="h6">Scans</h2></div>
+  <div class="table-responsive"><table class="table table-hover align-middle mb-0 se-table">
+    <thead><tr><th>#</th><th>Target</th><th>Status</th><th>Created (UTC)</th><th>Duration</th><th>Pages</th><th>Artifacts</th><th>High</th><th></th></tr></thead>
+    <tbody>
+    {% for s in scans %}
+    <tr>
+      <td class="se-data">{{ s.id }}</td>
+      <td class="text-break se-data"><a href="{{ url_for('scan_page', scan_id=s.id) }}">{{ short(s.normalized_url or s.url, 70) }}</a></td>
+      <td><span class="badge status-{{ s.status }}">{{ s.status }}</span></td>
+      <td class="small se-data">{{ s.created_at|dt }}</td>
+      <td class="small se-data">{{ s.duration or '-' }}</td>
+      <td class="se-data">{{ s.summary.get('pages', '-') }}</td>
+      <td class="se-data">{{ s.summary.get('artifacts', '-') }}</td>
+      <td class="se-data">{{ (s.summary.get('by_label', {}).get('high', 0)) if s.summary else '-' }}</td>
+      <td class="text-end"><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('scan_page', scan_id=s.id) }}">Open</a></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% else %}<p class="text-secondary">No scans yet. <a href="{{ url_for('index') }}">Start one.</a></p>{% endif %}
+{% endblock %}

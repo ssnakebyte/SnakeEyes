@@ -1,0 +1,326 @@
+{% extends "base.html" %}
+{% block title %}Scan #{{ scan.id }}{% endblock %}
+{% block content %}
+<div class="se-page-head">
+  <div class="se-page-head-main">
+    <h1 class="se-title">{{ scan.normalized_url or scan.url }}
+      <span class="badge status-{{ scan.status }}">{{ scan.status }}</span></h1>
+    <div class="se-subtitle">Scan <span class="se-data">#{{ scan.id }}</span> · started <span class="se-data">{{ scan.started_at|dt }}</span>{% if scan.duration %} · <span class="se-data">{{ scan.duration }}s</span>{% endif %}</div>
+  </div>
+  <div class="se-page-actions">
+    {% if running %}
+    <form method="post" action="{{ url_for('cancel', scan_id=scan.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-outline-warning btn-sm"><i class="bi bi-stop-circle"></i> Cancel</button></form>
+    {% else %}
+    <form method="post" action="{{ url_for('rescan', scan_id=scan.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-repeat"></i> Re-scan</button></form>
+    <form method="post" action="{{ url_for('delete', scan_id=scan.id) }}" onsubmit="return confirm('Delete this scan and its evidence?');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-outline-danger btn-sm"><i class="bi bi-trash"></i> Delete</button></form>
+    {% endif %}
+  </div>
+</div>
+
+{% if running %}
+<!-- ============================ RUNNING ============================ -->
+<div class="card se-card"><div class="card-body">
+  <div class="d-flex justify-content-between align-items-baseline gap-3 mb-2"><b id="stage">{{ scan.stage or 'starting' }}</b><span id="pct" class="se-data">{{ scan.progress }}%</span></div>
+  <div class="progress" style="height: 8px"><div id="bar" class="progress-bar" style="width: {{ scan.progress }}%"></div></div>
+  <div class="small text-secondary mt-2" id="msg">{{ scan.message }}</div>
+  <pre id="log" class="se-log mt-3"></pre>
+</div></div>
+
+{% else %}
+{% if scan.status == 'failed' %}
+<div class="se-note se-note--danger"><i class="bi bi-x-octagon" aria-hidden="true"></i> <b>Scan failed:</b> {{ scan.error }}</div>
+{% elif scan.status == 'cancelled' %}
+<div class="se-note se-note--warning"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> Scan was cancelled; partial results may be shown.</div>
+{% endif %}
+{% for n in summary.get('notes', []) %}<div class="se-note se-note--info small"><i class="bi bi-info-circle" aria-hidden="true"></i> {{ n }}</div>{% endfor %}
+
+<ul class="nav nav-tabs se-tabs" id="tabs" role="tablist">
+  <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#t-overview">Overview</button></li>
+  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#t-artifacts">Artifacts <span class="badge text-bg-secondary">{{ arts|length }}</span></button></li>
+  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#t-graph" id="graph-tab">Graph</button></li>
+  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#t-endpoints">Endpoints <span class="badge text-bg-secondary">{{ pages|length }}</span></button></li>
+  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#t-tech">Technical</button></li>
+  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#t-enrich">Enrichment <span class="badge text-bg-secondary">{{ enriched|length }}</span></button></li>
+  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#t-export">Report &amp; export</button></li>
+</ul>
+
+<div class="tab-content pt-3">
+<!-- ============================ OVERVIEW ============================ -->
+<div class="tab-pane fade show active" id="t-overview">
+  <div class="row g-3 mb-3">
+    {% set stats = [('Pages', summary.get('pages', 0), 'file-earmark-text'), ('Scripts', summary.get('scripts', 0), 'filetype-js'),
+                    ('Artifacts', summary.get('artifacts', 0), 'bug'), ('Enriched', summary.get('enriched', 0), 'diagram-3'),
+                    ('Graph nodes', summary.get('graph', {}).get('nodes', 0), 'share'), ('Graph edges', summary.get('graph', {}).get('edges', 0), 'bezier2')] %}
+    {% for label, val, icon in stats %}
+    <div class="col-6 col-md-2"><div class="se-stat">
+      <i class="bi bi-{{ icon }} fs-5" aria-hidden="true"></i>
+      <div class="se-stat-num mt-1">{{ val|default(0)|int }}</div>
+      <div class="se-stat-label">{{ label }}</div></div></div>
+    {% endfor %}
+  </div>
+  <div class="row g-3">
+    <div class="col-lg-5">
+      <div class="card se-card h-100">
+        <div class="se-panel-head"><h2 class="h6">Priority distribution</h2></div>
+        <div class="card-body">
+        {% set total = [summary.get('artifacts', 1), 1]|max %}
+        {% for l in LEVELS|reverse %}
+          {% set c = summary.get('by_label', {}).get(l, 0) %}
+          <div class="d-flex align-items-center gap-2 mb-1">
+            <span class="badge prio-{{ l }}" style="width: 6.2rem">{{ l }}</span>
+            <div class="progress flex-grow-1" style="height: 10px"><div class="progress-bar bar-{{ l }}" style="width: {{ (100 * c / total)|round(1) }}%"></div></div>
+            <span class="small text-secondary se-data text-end" style="width: 2rem">{{ c }}</span></div>
+        {% endfor %}
+        <h3 class="h6 text-secondary mt-4 mb-2">By type</h3>
+        <div class="d-flex flex-wrap gap-1">
+          {% for t, c in summary.get('by_type', {}).items()|sort(attribute='1', reverse=true) %}<span class="badge text-bg-dark border">{{ t }} · <span class="se-data">{{ c }}</span></span>{% endfor %}
+        </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-7">
+      <div class="card se-card h-100">
+        <div class="se-panel-head"><h2 class="h6">Top findings (medium and above)</h2></div>
+        <div class="card-body">
+        {% if top %}
+        <div class="table-responsive"><table class="table table-sm align-middle mb-0 se-table">
+          <thead><tr><th>Priority</th><th>Type</th><th>Value</th><th>Found in</th></tr></thead><tbody>
+          {% for a in top %}
+          <tr><td class="text-nowrap"><span class="badge prio-{{ a.label }}">{{ a.label }}</span> <span class="small text-secondary se-data">{{ a.score }}</span></td>
+              <td class="small">{{ a.type }}{% if a.potential %} <i class="bi bi-exclamation-triangle text-warning"></i>{% endif %}</td>
+              <td><code class="small">{{ short(a.display, 60) }}</code></td><td class="small text-secondary se-data text-break">{{ a.component }}</td></tr>
+          {% endfor %}</tbody></table></div>
+        <div class="small text-secondary mt-2"><i class="bi bi-exclamation-triangle text-warning"></i> potential = regex candidate, never validated.</div>
+        {% else %}<p class="text-secondary mb-0">No medium or higher priority artifacts were found.</p>{% endif %}
+        </div>
+      </div>
+    </div>
+    {% if summary.get('graph', {}).get('hubs') %}
+    <div class="col-12"><div class="card se-card">
+      <div class="se-panel-head"><h2 class="h6">Most connected nodes</h2></div>
+      <div class="card-body">
+      <div class="d-flex flex-wrap gap-2">{% for h in summary.graph.hubs %}<span class="badge text-bg-dark border fw-normal"><span class="se-data">{{ h.label }}</span> <span class="text-secondary">· {{ h.type }} · <span class="se-data">{{ h.degree }}</span> links</span></span>{% endfor %}</div>
+      </div>
+    </div></div>
+    {% endif %}
+    {% if summary.get('access_outcomes') and (summary.access_outcomes.items()|rejectattr('0', 'equalto', 'ok')|list) %}
+    <div class="col-12"><div class="card se-card">
+      <div class="se-panel-head"><h2 class="h6"><i class="bi bi-shield-exclamation text-info" aria-hidden="true"></i> Access outcomes</h2></div>
+      <div class="card-body">
+      <div class="small text-secondary mb-2">What each crawled page actually was, not just its HTTP status. A page classified as
+        challenged/captcha/login_wall/blocked was not genuinely content-empty - SnakeEyes could not see past an access control.</div>
+      <div class="d-flex flex-wrap gap-2">{% for label, n in summary.access_outcomes.items() %}
+        <span class="badge access-{{ label }}">{{ label }} · {{ n }}</span>{% endfor %}</div>
+      </div>
+    </div></div>
+    {% endif %}
+    {% if summary.get('fingerprinting') %}
+    <div class="col-12"><div class="card se-card">
+      <div class="se-panel-head"><h2 class="h6"><i class="bi bi-fingerprint text-warning" aria-hidden="true"></i> Fingerprinting / evasion signals</h2></div>
+      <div class="card-body">
+      {% for f in summary.fingerprinting %}<div class="small"><span class="badge text-bg-warning">{{ f.kind }}</span> <span class="se-data">{{ short(f.source, 80) }}</span>: {{ f.signals|join(', ') }}</div>{% endfor %}
+      </div>
+    </div></div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- ============================ ARTIFACTS ============================ -->
+<div class="tab-pane fade" id="t-artifacts">
+  <div class="card se-card mb-3"><div class="card-body py-2">
+    <div class="row g-2 align-items-end">
+      <div class="col-md-3"><label class="form-label small mb-0" for="f-text">Search</label><input id="f-text" class="form-control form-control-sm" placeholder="value, source, type…"></div>
+      <div class="col-md-2"><label class="form-label small mb-0" for="f-type">Type</label>
+        <select id="f-type" class="form-select form-select-sm"><option value="">all</option>{% for t in types %}<option>{{ t }}</option>{% endfor %}</select></div>
+      <div class="col-md-2"><label class="form-label small mb-0" for="f-level">Min priority</label>
+        <select id="f-level" class="form-select form-select-sm">{% for l in LEVELS %}<option value="{{ loop.index0 }}">{{ l }}</option>{% endfor %}</select></div>
+      <div class="col-md-3 d-flex flex-wrap gap-3 pb-1">
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="f-potential"><label class="form-check-label small" for="f-potential">potential only</label></div>
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="f-enriched"><label class="form-check-label small" for="f-enriched">enriched only</label></div>
+      </div>
+      <div class="col-md-2 text-md-end small text-secondary pb-1" id="f-count"></div>
+    </div>
+  </div></div>
+  <div class="card se-card"><div class="card-body p-2">
+  <div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0 se-table" id="art-table">
+    <thead><tr><th>Priority</th><th>Type</th><th>Value</th><th>Found in</th><th>Method</th><th>Found at (UTC)</th><th></th></tr></thead>
+    <tbody>
+    {% for a in arts %}
+    <tr class="art-row" data-type="{{ a.type }}" data-rank="{{ a.rank }}" data-potential="{{ 1 if a.potential else 0 }}" data-enriched="{{ 1 if a.enriched else 0 }}"
+        data-text="{{ (a.type ~ ' ' ~ a.value ~ ' ' ~ a.source_url ~ ' ' ~ a.component ~ ' ' ~ a.label)|lower }}">
+      <td class="text-nowrap"><span class="badge prio-{{ a.label }}">{{ a.label }}</span> <span class="small text-secondary se-data">{{ a.score }}</span></td>
+      <td class="small text-nowrap">{{ a.type }}{% if a.potential %} <i class="bi bi-exclamation-triangle text-warning" title="potential - not validated"></i>{% endif %}</td>
+      <td class="val-cell"><code class="val-text se-data" data-full="{{ a.value }}" data-masked="{{ a.display }}">{{ short(a.display, 90) }}</code>
+        <button class="btn btn-link btn-sm p-0 ms-1 copy-btn" title="copy value" data-full="{{ a.value }}"><i class="bi bi-clipboard"></i></button>
+        {% if a.secret %}<button class="btn btn-link btn-sm p-0 ms-1 reveal-btn" title="reveal / hide"><i class="bi bi-eye"></i></button>{% endif %}</td>
+      <td class="small"><span class="se-data">{{ a.component }}</span><div class="text-secondary text-truncate se-data" style="max-width: 260px" title="{{ a.source_url }}">{{ a.source_url }}</div></td>
+      <td class="small text-secondary">{{ a.method }}</td>
+      <td class="small text-nowrap se-data">{{ a.timestamp|dt }}</td>
+      <td class="text-nowrap">{% if a.enriched %}<i class="bi bi-diagram-3 text-info" title="enriched"></i>{% endif %}
+        {% if a.sightings > 1 %}<span class="badge text-bg-secondary se-data" title="seen {{ a.sightings }} times">×{{ a.sightings }}</span>{% endif %}</td>
+    </tr>
+    <tr class="art-detail d-none"><td colspan="7">
+      <div class="row g-3 p-2">
+        <div class="col-lg-6"><div class="small text-secondary text-uppercase">Why this score</div>
+          <ul class="small mb-2">{% for r in a.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+          <div class="small text-secondary text-uppercase">Evidence{% if a.locator %} <span class="text-lowercase se-data">· {{ a.locator }}</span>{% endif %}</div>
+          <pre class="se-snip se-data">{{ a|hl_snip }}</pre>
+          <div class="small text-secondary">artifact id <code class="se-data">{{ a.artifact_id }}</code> · evidence hash <code class="se-data">{{ a.evidence_hash[:16] }}…</code> · origin {{ a.origin }}
+            {% if a.page_contexts %}· page context: {{ a.page_contexts|join(', ') }}{% endif %}</div></div>
+        <div class="col-lg-6">
+          {% if a.sight_list %}<div class="small text-secondary text-uppercase">All sightings ({{ a.sightings }})</div>
+            <ul class="small mb-2">{% for s in a.sight_list %}<li><code class="se-data">{{ s.component }}</code> @ <span class="se-data text-break">{{ short(s.source_url, 70) }}</span>{% if s.locator %} <span class="text-secondary se-data">· {{ s.locator }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+          {% if a.facts %}<div class="small text-secondary text-uppercase">Enrichment</div>
+            <ul class="small mb-0">{% for f in a.facts[:8] %}<li>[{{ f.source }}] {{ short(f.title, 110) }}</li>{% endfor %}</ul>{% endif %}
+          {% if a.pivots %}<div class="small text-secondary text-uppercase mt-2">Manual pivots</div>
+            {% for p in a.pivots[:8] %}<a class="badge text-bg-dark border text-decoration-none me-1" href="{{ p.url }}" target="_blank" rel="noopener noreferrer">{{ short(p.title, 40) }}</a>{% endfor %}{% endif %}
+        </div>
+      </div></td></tr>
+    {% endfor %}
+    </tbody></table></div>
+  </div></div>
+</div>
+
+<!-- ============================ GRAPH ============================ -->
+<div class="tab-pane fade" id="t-graph">
+  <div class="card se-card mb-3"><div class="card-body py-2">
+    <div class="row g-2 align-items-end">
+      <div class="col-md-2"><label class="form-label small mb-0" for="g-min">Min priority</label>
+        <select id="g-min" class="form-select form-select-sm">{% for l in LEVELS %}<option value="{{ l }}" {{ 'selected' if l == 'medium-low' }}>{{ l }}</option>{% endfor %}</select></div>
+      <div class="col-md-3"><label class="form-label small mb-0" for="g-search">Find node</label><input id="g-search" class="form-control form-control-sm" placeholder="email, domain, token…"></div>
+      <div class="col-md-4 d-flex flex-wrap align-items-center gap-3 pb-1">
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="g-physics" checked><label class="form-check-label small" for="g-physics">physics</label></div>
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="g-mask" checked><label class="form-check-label small" for="g-mask">mask secrets and personal records</label></div>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0" id="g-fit"><i class="bi bi-arrows-fullscreen" aria-hidden="true"></i> fit</button>
+      </div>
+      <div class="col-md-3 text-md-end small text-secondary se-data pb-1" id="g-stats"></div>
+    </div>
+    <div class="small mt-2" id="g-filters"></div>
+  </div></div>
+  <div class="row g-3">
+    <div class="col-lg-9"><div id="graph" class="se-graph"><div class="text-secondary p-4">Open this tab to build the graph…</div></div>
+      <div class="small mt-2 d-flex flex-wrap gap-2" id="g-legend"></div></div>
+    <div class="col-lg-3"><div class="card se-card">
+      <div class="se-panel-head"><h2 class="h6"><i class="bi bi-bullseye text-success" aria-hidden="true"></i> Selected node</h2></div>
+      <div class="card-body small" id="g-detail">
+      <div class="text-secondary">Click a node to see its provenance: where it was found, why it was scored, how it connects.</div></div></div></div>
+  </div>
+</div>
+
+<!-- ============================ ENDPOINTS ============================ -->
+<div class="tab-pane fade" id="t-endpoints">
+  <div class="card se-card"><div class="card-body p-2">
+  <div class="table-responsive"><table class="table table-sm align-middle mb-0 se-table">
+    <thead><tr><th>URL</th><th>Status</th><th>Access</th><th>Kind</th><th>Depth</th><th>Via</th><th>Title</th><th>Type</th><th>Size</th><th>Rendered</th></tr></thead><tbody>
+    {% for p in pages %}<tr>
+      <td class="small"><code class="se-data text-break">{{ short(p.url, 90) }}</code>{% if p.final_url and p.final_url != p.url %}<div class="text-secondary se-data text-break">→ {{ short(p.final_url, 80) }}</div>{% endif %}
+        {% if p.error %}<div class="text-danger">{{ short(p.error, 80) }}</div>{% endif %}</td>
+      <td><span class="badge se-data {{ 'text-bg-success' if p.status and p.status < 300 else ('text-bg-warning' if p.status and p.status < 400 else 'text-bg-danger') }}">{{ p.status or 'ERR' }}</span></td>
+      <td>{% if p.access_label != 'ok' %}<span class="badge access-{{ p.access_label }}" title="{{ p.access_evidence|join('; ') }}">{{ p.access_label }}</span>{% else %}<span class="text-secondary small">ok</span>{% endif %}</td>
+      <td class="small">{{ p.kind }}</td><td class="small se-data">{{ p.depth }}</td><td class="small">{{ p.via }}</td>
+      <td class="small">{{ short(p.title, 40) }}</td><td class="small text-secondary se-data">{{ short(p.content_type, 24) }}</td>
+      <td class="small se-data">{{ p.size }}</td><td>{% if p.rendered %}<i class="bi bi-window text-info" title="rendered with headless browser"></i>{% endif %}</td></tr>
+    {% endfor %}</tbody></table></div>
+  </div></div>
+</div>
+
+<!-- ============================ TECHNICAL ============================ -->
+<div class="tab-pane fade" id="t-tech">
+  {% if not tech %}<p class="text-secondary">No technical data collected.</p>{% endif %}
+  {% for host, kinds in tech.items() %}
+  <div class="card se-card mb-3">
+    <div class="se-panel-head"><h2 class="h6"><i class="bi bi-hdd-network text-success" aria-hidden="true"></i> <span class="se-data">{{ host }}</span></h2></div>
+    <div class="card-body">
+    <div class="row g-3">
+      {% if kinds.get('http') %}{% set h = kinds.http[0] %}
+      <div class="col-lg-6"><div class="small text-secondary text-uppercase mb-1">HTTP (first response)</div>
+        <table class="table table-sm small mb-2 se-table"><tr><td class="text-secondary">Status</td><td class="se-data">{{ h.status }}</td></tr><tr><td class="text-secondary">Content-Type</td><td class="se-data">{{ h.content_type }}</td></tr>
+        <tr><td class="text-secondary">Body SHA-256</td><td><code class="se-data">{{ short(h.body_sha256, 24) }}</code></td></tr>
+        {% for k, v in h.headers.items() %}<tr><td class="text-secondary">{{ k }}</td><td class="text-break se-data">{{ short(v, 120) }}</td></tr>{% endfor %}
+        {% if h.cookie_names %}<tr><td class="text-secondary">cookies set</td><td class="se-data text-break">{{ h.cookie_names|join(', ') }}</td></tr>{% endif %}</table>
+        {% if h.redirect_chain %}<div class="small text-secondary text-uppercase mb-1">Redirect chain</div>
+          <ol class="small">{% for r in h.redirect_chain %}<li><span class="se-data text-break">{{ short(r.url, 60) }}</span> → <span class="se-data text-break">{{ short(r.location, 60) }}</span> <span class="badge text-bg-secondary se-data">{{ r.status }}</span>{% if r.blocked %} <span class="badge text-bg-warning">not followed (out of scope)</span>{% endif %}</li>{% endfor %}</ol>{% endif %}
+      </div>{% endif %}
+      <div class="col-lg-6">
+        {% if kinds.get('dns') %}{% set d = kinds.dns[0] %}<div class="small text-secondary text-uppercase mb-1">DNS</div>
+          <table class="table table-sm small mb-2 se-table">{% for rt in ['A','AAAA','CNAME','NS','MX','TXT'] %}{% if d.get(rt) %}<tr><td class="text-secondary" style="width:4rem">{{ rt }}</td><td class="text-break se-data">{{ d[rt]|join(', ') }}</td></tr>{% endif %}{% endfor %}
+          {% if d.errors %}<tr><td class="text-secondary">notes</td><td class="text-secondary">{{ d.errors.items()|map('join', ': ')|join('; ') }}</td></tr>{% endif %}</table>{% endif %}
+        {% if kinds.get('tls') %}{% set t = kinds.tls[0] %}<div class="small text-secondary text-uppercase mb-1">TLS certificate</div>
+          {% if t.get('error') and not t.get('sha256') %}<div class="small text-secondary">{{ t.error }}</div>{% else %}
+          <table class="table table-sm small mb-2 se-table"><tr><td class="text-secondary">Subject</td><td class="text-break se-data">{{ t.subject }}</td></tr><tr><td class="text-secondary">Issuer</td><td class="text-break se-data">{{ t.issuer }}</td></tr>
+          <tr><td class="text-secondary">Valid</td><td><span class="se-data">{{ t.not_before[:10] }}</span> → <span class="se-data">{{ t.not_after[:10] }}</span></td></tr>
+          <tr><td class="text-secondary">Verified</td><td>{{ t.verified }}{% if t.verify_error %} <span class="text-warning">({{ t.verify_error }})</span>{% endif %}{% if t.self_signed %} <span class="badge text-bg-warning">self-signed</span>{% endif %}</td></tr>
+          <tr><td class="text-secondary">SHA-256</td><td><code class="text-break se-data">{{ t.sha256 }}</code></td></tr><tr><td class="text-secondary">SANs</td><td class="text-break se-data">{{ t.sans|join(', ') }}</td></tr></table>{% endif %}{% endif %}
+      </div>
+      {% if kinds.get('render') %}<div class="col-12"><div class="small text-secondary text-uppercase mb-1">Headless-browser rendering (static vs rendered)</div>
+        {% for r in kinds.render %}<div class="small border rounded p-2 mb-1"><code class="se-data text-break">{{ short(r.url, 80) }}</code>
+          {% if r.error %}<span class="text-danger">{{ r.error }}</span>{% else %}
+          · links static <span class="se-data">{{ r.static_links }}</span> → rendered <span class="se-data">{{ r.rendered_links }}</span> · text <span class="se-data">{{ r.text_chars_static }}</span> → <span class="se-data">{{ r.text_chars_rendered }}</span> chars · <span class="se-data">{{ r.requests_total }}</span> network requests
+          {% if r.fingerprint_apis %}<div class="text-warning">fingerprinting APIs touched: {{ r.fingerprint_apis|join(', ') }}</div>{% endif %}
+          {% if r.links_only_in_rendered %}<div>links only visible after rendering: <span class="se-data text-break">{{ r.links_only_in_rendered[:6]|join(', ') }}</span></div>{% endif %}{% endif %}</div>{% endfor %}</div>{% endif %}
+    </div>
+    </div>
+  </div>
+  {% endfor %}
+  {% if extra.get('robots') %}<div class="card se-card mb-3">
+    <div class="se-panel-head"><h2 class="h6"><i class="bi bi-robot text-success" aria-hidden="true"></i> robots.txt</h2></div>
+    <div class="card-body">
+    <div class="small text-secondary mb-2">Disallowed paths (not crawled, but listed as endpoints)</div>
+    <div class="d-flex flex-wrap gap-1">{% for d in extra.robots.disallowed %}<code class="badge text-bg-dark border se-data">{{ d }}</code>{% endfor %}</div>
+    {% if extra.robots.sitemaps %}<div class="small text-secondary mt-2">Sitemaps: <span class="se-data text-break">{{ extra.robots.sitemaps|join(', ') }}</span></div>{% endif %}</div></div>{% endif %}
+  {% if extra.get('skipped') %}<div class="card se-card">
+    <div class="se-panel-head"><h2 class="h6">URLs skipped by the scope manager</h2></div>
+    <div class="card-body">
+    <ul class="small mb-0">{% for why, n in extra.skipped.reasons.items() %}<li>{{ why }}: <span class="se-data">{{ n }}</span></li>{% endfor %}</ul></div></div>{% endif %}
+</div>
+
+<!-- ============================ ENRICHMENT ============================ -->
+<div class="tab-pane fade" id="t-enrich">
+  {% if not enriched %}<p class="text-secondary">Nothing was enriched (no medium+ artifacts, enrichment disabled, or sources unreachable).</p>{% endif %}
+  {% for a in enriched %}
+  <div class="card se-card mb-2"><div class="card-body py-2">
+    <div><span class="badge prio-{{ a.label }}">{{ a.label }}</span> <b>{{ a.type }}</b> <code class="se-data text-break">{{ short(a.display, 80) }}</code></div>
+    {% for f in a.facts %}<div class="small mt-1">
+      <span class="badge {{ 'text-bg-danger' if f.kind == 'error' else 'text-bg-secondary' }}">{{ f.source }}</span> {{ f.title }}
+      {% if f.url and f.url.startswith('http') %}<a href="{{ f.url }}" target="_blank" rel="noopener noreferrer" class="ms-1" title="{{ f.url }}"><i class="bi bi-box-arrow-up-right"></i></a>{% endif %}
+      {% if f.kind not in ('error',) and f.data %}<details class="d-inline ms-2"><summary class="d-inline text-secondary">data</summary><pre class="se-snip se-data mt-1">{{ f.data|tojson(indent=1) }}</pre></details>{% endif %}</div>{% endfor %}
+    {% if a.pivots %}<div class="mt-2"><span class="small text-secondary">Manual pivots:</span>
+      {% for p in a.pivots %}<a class="badge text-bg-dark border text-decoration-none me-1" href="{{ p.url }}" target="_blank" rel="noopener noreferrer">{{ short(p.title, 46) }}</a>{% endfor %}</div>{% endif %}
+  </div></div>
+  {% endfor %}
+</div>
+
+<!-- ============================ EXPORT ============================ -->
+<div class="tab-pane fade" id="t-export">
+  <div class="card se-card">
+    <div class="se-panel-head"><h2 class="h6"><i class="bi bi-file-earmark-arrow-down text-success" aria-hidden="true"></i> Report &amp; export</h2></div>
+    <div class="card-body">
+    <div class="form-check form-switch mb-3"><input class="form-check-input" type="checkbox" id="x-mask" checked>
+      <label class="form-check-label" for="x-mask">Mask tokens, webhooks, API keys and personal-record fields in exports <span class="text-secondary small">(recommended when sharing a report)</span></label></div>
+    <div class="row g-3">
+      {% set exports = [('pdf', 'Investigation report', 'PDF', 'file-earmark-pdf'), ('html', 'Investigation report', 'HTML', 'file-earmark-richtext'),
+                        ('json', 'Full evidence', 'JSON', 'filetype-json'), ('csv', 'Artifact table', 'CSV', 'filetype-csv'),
+                        ('graph.html', 'Interactive graph', 'HTML', 'share'), ('graph.pyvis.html', 'Graph via PyVis (if installed)', 'HTML', 'diagram-2'),
+                        ('graph.png', 'Graph image', 'PNG', 'image'), ('graph.svg', 'Graph image', 'SVG', 'filetype-svg'), ('graph.pdf', 'Graph image', 'PDF', 'file-earmark-pdf')] %}
+      {% for key, label, fmt, icon in exports %}
+      <div class="col-6 col-md-4"><a class="btn btn-outline-secondary w-100 text-start export-link" data-name="{{ key }}" href="{{ url_for('export', scan_id=scan.id, name=key) }}">
+        <i class="bi bi-{{ icon }}" aria-hidden="true"></i> {{ label }} <span class="badge text-bg-secondary se-data float-end">{{ fmt }}</span></a></div>
+      {% endfor %}
+    </div>
+    <p class="small text-secondary mt-3 mb-0">Files are also saved under <code class="se-data">data/exports/scan_{{ scan.id }}/</code> (JSON and CSV are written unmasked for your own records; PDF and HTML are masked).</p>
+    </div>
+  </div>
+</div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>window.SE = {scanId: {{ scan.id }}, running: {{ 'true' if running else 'false' }}};</script>
+{% if not running %}<script src="https://cdn.jsdelivr.net/npm/vis-network@9.1.9/standalone/umd/vis-network.min.js"></script>{% endif %}
+<script src="{{ url_for('static', filename='scan.js') }}"></script>
+{% endblock %}

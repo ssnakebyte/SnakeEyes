@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/*
+!data/.gitkeep
+eval/results/
+eval/sim_site/site/
+eval/sim_site/site_benign/

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<div class="se-page-head">
+  <div class="se-page-head-main"><h1 class="se-title">Settings</h1></div>
+</div>
+<form method="post" action="{{ url_for('settings') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="row g-4">
+    <div class="col-lg-6">
+      <div class="card se-card h-100">
+        <div class="se-panel-head"><h2 class="h6">Optional API keys</h2></div>
+        <div class="card-body">
+          <p class="small text-secondary">Public, keyless sources are used by default. Add a key to unlock extra sources. Keys are stored only in the local
+            SQLite database (<code>data/snakeeyes.db</code>) and are never written to scan configs or reports. Leave a field empty to keep the current key.</p>
+          {% for name, label in key_names.items() %}
+          <div class="mb-3">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
+              <label class="form-label small mb-0" for="k_{{ name }}">{{ label }}</label>
+              {% if name in keys %}<div class="d-flex flex-wrap align-items-center gap-2">
+                <span class="badge text-bg-success">saved <span class="se-data">{{ masked[name] }}</span></span>
+                <div class="form-check mb-0"><input class="form-check-input" type="checkbox" name="clear_{{ name }}" id="c_{{ name }}">
+                  <label for="c_{{ name }}" class="form-check-label small">remove</label></div>
+              </div>{% endif %}
+            </div>
+            <input type="password" class="form-control form-control-sm" name="key_{{ name }}" id="k_{{ name }}" value="" autocomplete="off" placeholder="{{ 'enter new value to replace' if name in keys else 'not set' }}">
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-6">
+      <div class="card se-card mb-4">
+        <div class="se-panel-head"><h2 class="h6">Scan defaults</h2></div>
+        <div class="card-body">
+          <div class="row g-2">
+            <div class="col-6"><label class="form-label small" for="d_max_depth">Crawl depth</label><input class="form-control form-control-sm" type="number" name="def_max_depth" id="d_max_depth" value="{{ d.max_depth }}"></div>
+            <div class="col-6"><label class="form-label small" for="d_max_pages">Max pages</label><input class="form-control form-control-sm" type="number" name="def_max_pages" id="d_max_pages" value="{{ d.max_pages }}"></div>
+            <div class="col-6"><label class="form-label small" for="d_rate_limit">Rate limit (s)</label><input class="form-control form-control-sm" type="number" step="0.1" name="def_rate_limit" id="d_rate_limit" value="{{ d.rate_limit }}"></div>
+            <div class="col-6"><label class="form-label small" for="d_max_scripts">Max scripts</label><input class="form-control form-control-sm" type="number" name="def_max_scripts" id="d_max_scripts" value="{{ d.max_scripts }}"></div>
+            <div class="col-6"><label class="form-label small" for="d_timeout">Timeout (s)</label><input class="form-control form-control-sm" type="number" name="def_timeout" id="d_timeout" value="{{ d.timeout }}"></div>
+            <div class="col-6"><label class="form-label small" for="d_browser_mode">Browser mode</label><select class="form-select form-select-sm" name="def_browser_mode" id="d_browser_mode">
+              {% for m in ['auto','always','never'] %}<option {{ 'selected' if d.browser_mode == m }}>{{ m }}</option>{% endfor %}</select></div>
+            <div class="col-12"><label class="form-label small" for="d_min_enrich_level">Minimum level to enrich</label><select class="form-select form-select-sm" name="def_min_enrich_level" id="d_min_enrich_level">
+              {% for l in LEVELS %}<option {{ 'selected' if d.min_enrich_level == l }}>{{ l }}</option>{% endfor %}</select></div>
+          </div>
+        </div>
+      </div>
+      <div class="card se-card">
+        <div class="se-panel-head"><h2 class="h6">Default enrichment sources</h2></div>
+        <div class="card-body">
+          {% for s in sources %}<div class="form-check"><input class="form-check-input" type="checkbox" name="src_{{ s }}" id="s_{{ s }}" {{ 'checked' if s in d.sources }}>
+            <label class="form-check-label small" for="s_{{ s }}">{{ source_labels[s] }}</label></div>{% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+  <button type="submit" class="btn btn-primary mt-4"><i class="bi bi-save"></i> Save settings</button>
+</form>
+{% endblock %}

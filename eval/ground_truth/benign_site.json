@@ -1,0 +1,48 @@
+{
+  "name": "benign_site",
+  "description": "Benign control site. Used to measure false alarms (nothing at 'medium-high' or above is expected).",
+  "seed_url": "http://127.0.0.1:8098/",
+  "settings": {
+    "allow_private": true,
+    "max_depth": 2,
+    "max_pages": 10,
+    "rate_limit": 0.05,
+    "browser_mode": "never",
+    "enrich": false
+  },
+  "manual_baseline_minutes": 10,
+  "evaluated_types": [
+    "email",
+    "phone",
+    "tracking_id",
+    "telegram_token",
+    "telegram_chat",
+    "webhook",
+    "api_key",
+    "form_endpoint",
+    "username"
+  ],
+  "recall_only_types": [],
+  "expected": [
+    {
+      "type": "email",
+      "value": "halo@warungkopi-nusantara.co.id",
+      "priority": "medium-low",
+      "note": "ordinary business contact"
+    },
+    {
+      "type": "username",
+      "value": "instagram:warungkopinusantara",
+      "priority": "medium-low",
+      "note": "ordinary social link"
+    },
+    {
+      "type": "form_endpoint",
+      "value": "http://127.0.0.1:8098/subscribe",
+      "priority": "low",
+      "note": "newsletter form on the same host"
+    }
+  ],
+  "must_not_find": [],
+  "max_allowed_high_or_above": 0
+}
