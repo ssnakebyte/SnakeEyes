@@ -1,12 +1,14 @@
 """Command line interface:  python -m snakeeyes <command>
 
-  gui       start the web GUI (default command)
-  scan      run a scan from the terminal
-  history   list previous scans
-  show      print the artifacts of a scan
-  export    write a report (json/csv/pdf/html/graph.*) for a scan
-  keys      manage optional API keys
-  lab       serve the harmless simulated phishing lab (for testing / evaluation)
+  gui            start the web GUI (default command)
+  scan           run a scan from the terminal
+  history        list previous scans
+  show           print the artifacts of a scan
+  export         write a report (json/csv/pdf/html/graph.*) for a scan
+  delete         delete scans by number (the remaining scans are renumbered without gaps)
+  clear-history  delete every scan that is not running
+  keys           manage optional API keys
+  lab            serve the harmless simulated phishing lab (for testing / evaluation)
 """
 from __future__ import annotations
 
@@ -18,10 +20,11 @@ import time
 import webbrowser
 from pathlib import Path
 
-from .config import API_KEY_NAMES, BASE_DIR, EXPORT_DIR, LEVELS, PIVOT_ENRICH_SOURCES, VERSION, ensure_dirs, level_rank
+from .config import (API_KEY_NAMES, BASE_DIR, EXPORT_DIR, HAR_DIR, LEVELS, PIVOT_ENRICH_SOURCES, VERSION, ensure_dirs,
+                     level_rank)
 from .input_manager import InputError
 from .models import ScanConfig
-from .storage import Storage
+from .storage import BUSY_STATUSES, Storage
 from .utils import mask_secret, short
 
 
@@ -110,6 +113,39 @@ def _cmd_history(args) -> int:
     st = Storage()
     for s in st.list_scans(args.limit):
         print(f"#{s['id']:<4} {s['status']:<10} {s.get('duration') or '-':>7}s  {s['created_at'][:19]}  {short(s['normalized_url'] or s['url'], 70)}")
+    return 0
+
+
+def _cmd_delete(args) -> int:
+    st = Storage()
+    try:
+        res = st.delete_scans(args.scan_ids, export_dir=EXPORT_DIR, har_dir=HAR_DIR)
+    finally:
+        st.close()
+    print(res.message())
+    return 0 if res.deleted else 1
+
+
+def _cmd_clear_history(args) -> int:
+    st = Storage()
+    try:
+        scans = st.list_scans(1_000_000)
+        running = [s["id"] for s in scans if s["status"] in BUSY_STATUSES]
+        count = len(scans) - len(running)
+        if count and not args.yes:
+            kept = f" {len(running)} running scan(s) will be kept." if running else ""
+            print(f"This deletes {count} scan(s) and their report files.{kept}")
+            try:
+                answer = input("Type yes to continue: ")
+            except EOFError:
+                answer = ""
+            if answer.strip().lower() != "yes":
+                print("Nothing deleted.")
+                return 1
+        res = st.clear_scans(export_dir=EXPORT_DIR, har_dir=HAR_DIR)
+    finally:
+        st.close()
+    print(res.message() if (res.deleted or res.skipped) else "The history is already empty.")
     return 0
 
 
@@ -298,6 +334,14 @@ def build_parser() -> argparse.ArgumentParser:
     h = sub.add_parser("history", help="list scans")
     h.add_argument("--limit", type=int, default=30)
     h.set_defaults(func=_cmd_history)
+
+    dl = sub.add_parser("delete", help="delete scans by number; the remaining scans are renumbered without gaps")
+    dl.add_argument("scan_ids", nargs="+", type=int, metavar="scan_id")
+    dl.set_defaults(func=_cmd_delete)
+
+    ch = sub.add_parser("clear-history", help="delete every scan that is not running; the next scan is #1 again")
+    ch.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    ch.set_defaults(func=_cmd_clear_history)
 
     sh = sub.add_parser("show", help="print a scan summary")
     sh.add_argument("scan_id", type=int)

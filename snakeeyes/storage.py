@@ -1,10 +1,16 @@
 """Evidence Storage (SQLite) with provenance validation."""
 from __future__ import annotations
 
+import re
+import shutil
 import sqlite3
 import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Iterable
 
+from . import config as _config
 from .config import DB_PATH, ensure_dirs
 from .models import Artifact, PageRecord, ScanConfig
 from .utils import dumps, loads, utcnow_iso
@@ -49,6 +55,109 @@ CREATE INDEX IF NOT EXISTS ix_log_scan ON scan_log(scan_id);
 """
 
 REQUIRED_PROVENANCE = ("type", "value", "source_url", "component", "method", "timestamp", "snippet")
+
+# every table whose rows belong to one scan through a scan_id column
+SCAN_TABLES = ("scan_log", "pages", "tech_info", "artifacts", "sightings", "edges", "enrichments")
+BUSY_STATUSES = ("queued", "running")  # such scans are never deleted and never renumbered
+_SCAN_DIR_RE = re.compile(r"^scan_(\d+)$")
+# clearing the history only sweeps HAR files older than this: a file uploaded moments ago may belong to a scan
+# whose row is still being created
+HAR_SWEEP_MIN_AGE = 60.0
+
+
+def _id_list(ids: list[int], limit: int = 10) -> str:
+    shown = ", ".join(f"#{i}" for i in ids[:limit])
+    return shown if len(ids) <= limit else f"{shown} and {len(ids) - limit} more"
+
+
+@dataclass
+class DeleteResult:
+    """What a delete did. ``renumbered`` maps each moved scan's old number to its new one."""
+    deleted: list[int] = field(default_factory=list)
+    skipped: list[int] = field(default_factory=list)  # queued or running, left alone
+    missing: list[int] = field(default_factory=list)
+    renumbered: dict[int, int] = field(default_factory=dict)
+    deferred: bool = False  # numbers not closed up, because a scan is still queued or running
+    remaining: int = 0
+    cleared: bool = False  # every scan that could be deleted was deleted
+    not_removed: list[str] = field(default_factory=list)  # report files or folders that could not be updated
+
+    def message(self) -> str:
+        parts = []
+        if self.cleared and self.deleted and not self.skipped:
+            parts.append("All scans deleted.")
+        elif len(self.deleted) == 1:
+            parts.append(f"Scan #{self.deleted[0]} deleted.")
+        elif self.deleted:
+            parts.append(f"{len(self.deleted)} scans deleted.")
+        if self.skipped:
+            parts.append(f"Skipped {_id_list(self.skipped)} (still running).")
+        if self.missing:
+            parts.append(f"Not found: {_id_list(self.missing)}.")
+        if self.not_removed:
+            parts.append("Some report files are in use and could not be updated (close the program using them): "
+                         + ", ".join(self.not_removed))
+        return " ".join(parts) or "Nothing to delete."
+
+
+def _resolve(path) -> Path | None:
+    try:
+        return Path(path).resolve()
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _sync_scan_files(export_dir, har_dir, keep_ids: set[int], moved: dict[int, int], deleted_hars: list,
+                     kept_hars: list, sweep_hars: bool) -> list[str]:
+    """Keep the report folders in step with the scan numbers: delete the folders of deleted scans (and of no scan
+    at all), and rename the folder of every renumbered scan to its new number. Also delete uploaded HAR files that
+    no scan uses any more. Returns what could not be updated. Only ever touches ``scan_<n>`` folders directly
+    inside ``export_dir`` and files directly inside ``har_dir``."""
+    failed: list[str] = []
+    if export_dir is not None and Path(export_dir).is_dir():
+        exp = Path(export_dir)
+        for p in exp.iterdir():
+            m = _SCAN_DIR_RE.match(p.name)
+            if not m or p.is_symlink() or not p.is_dir():
+                continue
+            if int(m.group(1)) not in keep_ids:  # a deleted scan's folder, or a folder of no scan
+                try:
+                    shutil.rmtree(p)
+                except OSError:
+                    failed.append(str(p))
+        # ascending order is collision-free: each target number was freed by a deleted scan or by a scan that
+        # already moved down
+        for old, new in sorted(moved.items()):
+            src, dst = exp / f"scan_{old}", exp / f"scan_{new}"
+            if not src.is_dir() or src.is_symlink():
+                continue  # this scan has no saved reports
+            if dst.exists():
+                failed.append(str(src))  # the old folder in that place could not be deleted
+                continue
+            try:
+                src.rename(dst)
+            except OSError:  # e.g. a report is open in another program
+                failed.append(str(src))
+    root = _resolve(har_dir) if har_dir is not None else None
+    if root is not None and root.is_dir():
+        keep = {p for p in map(_resolve, kept_hars) if p is not None}
+        candidates = {p for p in map(_resolve, deleted_hars) if p is not None}
+        if sweep_hars:
+            cutoff = time.time() - HAR_SWEEP_MIN_AGE
+            for p in root.iterdir():
+                try:
+                    if p.is_file() and not p.is_symlink() and p.stat().st_mtime < cutoff:
+                        candidates.add(p.resolve())
+                except OSError:
+                    continue
+        for p in sorted(candidates):
+            if p in keep or p.parent != root or not p.is_file():
+                continue  # still used by another scan (a re-scan shares its HAR), or outside the upload folder
+            try:
+                p.unlink()
+            except OSError:
+                failed.append(str(p))
+    return failed
 
 
 class ProvenanceError(ValueError):
@@ -135,12 +244,99 @@ class Storage:
     def list_scans(self, limit: int = 200) -> list[dict]:
         return [self._scan_dict(r) for r in self._all("SELECT * FROM scans ORDER BY id DESC LIMIT ?", (limit,))]
 
-    def delete_scan(self, scan_id: int) -> None:
+    # -- deleting and renumbering -----------------------------------------------------------------------------
+    # After every delete the remaining scans are renumbered 1..N in their original order, and the next scan gets
+    # N+1. While any scan is queued or running nothing is renumbered (it would write to its old number); the
+    # gaps close at the next delete, or when the GUI starts.
+    #
+    # ``busy`` holds extra scan ids to treat as running (the GUI passes the scans its threads are still working
+    # on). ``export_dir`` / ``har_dir`` are the report and HAR upload folders to clean up; when both are omitted,
+    # the default folders are used for the default database and no files are touched for any other database.
+
+    def delete_scan(self, scan_id: int) -> DeleteResult:
+        """Delete one scan (unless it is queued or running) and close up the numbering."""
+        return self.delete_scans([scan_id])
+
+    def delete_scans(self, scan_ids: Iterable[int], busy: Iterable[int] = (), export_dir=None,
+                     har_dir=None) -> DeleteResult:
+        return self._delete(sorted({int(i) for i in scan_ids}), busy, export_dir, har_dir, clear=False)
+
+    def clear_scans(self, busy: Iterable[int] = (), export_dir=None, har_dir=None) -> DeleteResult:
+        """Delete every scan that is not queued or running. With none left, the next scan is #1."""
+        return self._delete(None, busy, export_dir, har_dir, clear=True)
+
+    def compact_scan_ids(self, busy: Iterable[int] = (), export_dir=None, har_dir=None) -> DeleteResult:
+        """Close up gaps in the numbering without deleting any scan."""
+        return self._delete([], busy, export_dir, har_dir, clear=False)
+
+    def _file_dirs(self, export_dir, har_dir) -> tuple:
+        if export_dir is not None or har_dir is not None:
+            return export_dir, har_dir
+        own, default = _resolve(self.path), _resolve(DB_PATH)
+        if own is None or own != default:
+            return None, None  # another database: its report files do not live in the default folders
+        return _config.EXPORT_DIR, _config.HAR_DIR
+
+    def _delete(self, scan_ids: list[int] | None, busy: Iterable[int], export_dir, har_dir,
+                clear: bool) -> DeleteResult:
+        busy = {int(i) for i in busy}
+        res = DeleteResult()
         with self._lock:
-            for t in ("scan_log", "pages", "tech_info", "artifacts", "sightings", "edges", "enrichments"):
-                self.conn.execute(f"DELETE FROM {t} WHERE scan_id=?", (scan_id,))
-            self.conn.execute("DELETE FROM scans WHERE id=?", (scan_id,))
             self.conn.commit()
+            # one write transaction: other connections wait, and on any error nothing changes
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                rows = self.conn.execute("SELECT id, status, config_json FROM scans").fetchall()
+                status = {r["id"]: r["status"] for r in rows}
+                har_of = {r["id"]: (loads(r["config_json"], {}) or {}).get("har_path") or "" for r in rows}
+                active = {i for i, s in status.items() if s in BUSY_STATUSES} | (busy & set(status))
+                for sid in (sorted(status) if scan_ids is None else scan_ids):
+                    if sid not in status:
+                        res.missing.append(sid)
+                    elif sid in active:
+                        res.skipped.append(sid)
+                    else:
+                        res.deleted.append(sid)
+                for sid in res.deleted:
+                    for t in SCAN_TABLES:
+                        self.conn.execute(f"DELETE FROM {t} WHERE scan_id=?", (sid,))
+                    self.conn.execute("DELETE FROM scans WHERE id=?", (sid,))
+                gone = set(res.deleted)
+                remaining = [i for i in sorted(status) if i not in gone]
+                res.remaining = len(remaining)
+                res.cleared = clear
+                res.deferred = bool(active or busy)
+                if not res.deferred:
+                    res.renumbered = self._renumber(remaining)
+                self.conn.commit()
+            except BaseException:
+                self.conn.rollback()
+                raise
+        exp, har = self._file_dirs(export_dir, har_dir)
+        if exp is not None or har is not None:
+            res.not_removed = _sync_scan_files(
+                exp, har, keep_ids=set(remaining), moved=res.renumbered,
+                deleted_hars=[har_of[i] for i in res.deleted if har_of[i]],
+                kept_hars=[har_of[i] for i in remaining if har_of[i]], sweep_hars=clear)
+        return res
+
+    def _renumber(self, ids: list[int]) -> dict[int, int]:
+        """Give the scans ``ids`` (ascending) the numbers 1..N. Runs inside the caller's transaction."""
+        # rows that belong to no scan (left by an old crash) would otherwise merge into a renumbered scan
+        for t in SCAN_TABLES:
+            self.conn.execute(f"DELETE FROM {t} WHERE scan_id NOT IN (SELECT id FROM scans)")
+        moved: dict[int, int] = {}
+        # ascending order is collision-free: each new number is free, because numbers only ever move down
+        for new, old in enumerate(ids, start=1):
+            if new == old:
+                continue
+            self.conn.execute("UPDATE scans SET id=? WHERE id=?", (new, old))
+            for t in SCAN_TABLES:
+                self.conn.execute(f"UPDATE {t} SET scan_id=? WHERE scan_id=?", (new, old))
+            moved[old] = new
+        # SQLite keeps the last used number here and never goes below it; set it so the next scan is N+1
+        self.conn.execute("UPDATE sqlite_sequence SET seq=? WHERE name='scans'", (len(ids),))
+        return moved
 
     def log(self, scan_id: int, level: str, message: str) -> None:
         self._exec("INSERT INTO scan_log(scan_id, ts, level, message) VALUES (?,?,?,?)",

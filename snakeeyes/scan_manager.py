@@ -53,13 +53,21 @@ class ScanManager:
         with self._lock:
             return scan_id in self._threads
 
+    def active_ids(self) -> set[int]:
+        """Scans whose thread is still working, including the report export after the status says finished."""
+        with self._lock:
+            return set(self._threads)
 
-def mark_orphans_failed() -> None:
-    """On start-up: scans left 'running' by a previous crashed process can never finish."""
+
+def mark_orphans_failed() -> list[int]:
+    """On start-up: scans left 'running' by a previous crashed process can never finish. Returns their ids."""
     st = Storage()
+    flipped = []
     try:
         for s in st.list_scans(500):
             if s["status"] in ("running", "queued"):
                 st.update_scan(s["id"], status="failed", error="interrupted (application restarted)", stage="failed")
+                flipped.append(s["id"])
     finally:
         st.close()
+    return flipped

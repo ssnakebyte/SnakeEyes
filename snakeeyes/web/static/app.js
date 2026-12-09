@@ -25,3 +25,17 @@ document.addEventListener('click', async (ev) => {
     exp.setAttribute('href', base + '?mask=' + (mask && !mask.checked ? '0' : '1'));
   }
 });
+
+/* History page: the header checkbox ticks or clears every enabled row, and follows the rows' state */
+document.addEventListener('change', (ev) => {
+  const all = document.getElementById('h-select-all');
+  if (!all) return;
+  const rows = [...document.querySelectorAll('input[name="scan_ids"]:not(:disabled)')];
+  if (ev.target === all) {
+    rows.forEach((box) => { box.checked = all.checked; });
+  } else if (ev.target.name === 'scan_ids') {
+    const ticked = rows.filter((box) => box.checked).length;
+    all.checked = rows.length > 0 && ticked === rows.length;
+    all.indeterminate = ticked > 0 && ticked < rows.length;
+  }
+});

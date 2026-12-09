@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from ..input_manager import InputError
 from ..models import ALL_TYPES, ScanConfig, node_type
 from ..report_generator import SECRET_TYPES, ReportGenerator
 from ..scan_manager import ScanManager, mark_orphans_failed
-from ..storage import Storage
+from ..storage import BUSY_STATUSES, DeleteResult, Storage
 from ..utils import mask_secret, short
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
@@ -45,7 +46,16 @@ def create_app() -> Flask:
     app.config["SECRET_KEY"] = _secret_key()
     app.config["MAX_CONTENT_LENGTH"] = 60 * 1024 * 1024  # HAR uploads
     app.scan_manager = ScanManager()
-    mark_orphans_failed()
+    # Close up scan numbers left with gaps by a delete during a running scan. Skipped when a scan was just found
+    # still "running": it may belong to a command-line scan in another window that is still writing to its number.
+    if not mark_orphans_failed():
+        store = Storage()
+        try:
+            store.compact_scan_ids(export_dir=EXPORT_DIR, har_dir=HAR_DIR)
+        except sqlite3.Error as exc:  # e.g. the database is locked by another process; try again next start
+            app.logger.warning("could not renumber scans: %s", exc)
+        finally:
+            store.close()
 
     # ------------------------------------------------------------------ helpers
     def st() -> Storage:
@@ -207,15 +217,44 @@ def create_app() -> Flask:
         flash("Cancellation requested.", "warning")
         return redirect(url_for("scan_page", scan_id=scan_id))
 
+    def flash_delete(res: DeleteResult) -> None:
+        ok = res.deleted and not (res.skipped or res.missing or res.not_removed)
+        flash(res.message(), "success" if ok else "warning")
+
     @app.post("/scan/<int:scan_id>/delete")
     def delete(scan_id: int):
-        if app.scan_manager.is_running(scan_id):
+        scan = st().get_scan(scan_id)
+        if app.scan_manager.is_running(scan_id) or (scan and scan["status"] in BUSY_STATUSES):
             flash("Cancel the running scan first.", "warning")
             return redirect(url_for("scan_page", scan_id=scan_id))
-        st().delete_scan(scan_id)
-        import shutil
-        shutil.rmtree(EXPORT_DIR / f"scan_{scan_id}", ignore_errors=True)
-        flash(f"Scan #{scan_id} deleted.", "success")
+        flash_delete(st().delete_scans([scan_id], busy=app.scan_manager.active_ids(), export_dir=EXPORT_DIR,
+                                       har_dir=HAR_DIR))
+        return redirect(url_for("history"))
+
+    @app.post("/history/delete")
+    def history_delete():
+        ids = set()
+        for raw in request.form.getlist("scan_ids"):
+            try:
+                n = int(raw)
+            except ValueError:
+                continue  # not a scan number; ignore it
+            if n > 0:
+                ids.add(n)
+        if not ids:
+            flash("No scans selected.", "warning")
+            return redirect(url_for("history"))
+        flash_delete(st().delete_scans(ids, busy=app.scan_manager.active_ids(), export_dir=EXPORT_DIR,
+                                       har_dir=HAR_DIR))
+        return redirect(url_for("history"))
+
+    @app.post("/history/clear")
+    def history_clear():
+        res = st().clear_scans(busy=app.scan_manager.active_ids(), export_dir=EXPORT_DIR, har_dir=HAR_DIR)
+        if not (res.deleted or res.skipped):
+            flash("The history is already empty.", "warning")
+        else:
+            flash_delete(res)
         return redirect(url_for("history"))
 
     @app.post("/scan/<int:scan_id>/rescan")

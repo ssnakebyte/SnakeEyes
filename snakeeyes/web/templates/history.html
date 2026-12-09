@@ -5,15 +5,27 @@
   <div class="se-page-head-main">
     <h1 class="se-title">Scan history</h1>
   </div>
+  {% if scans %}
+  <div class="se-page-actions">
+    <button type="submit" form="h-delete" class="btn btn-outline-danger btn-sm"><i class="bi bi-trash"></i> Delete selected</button>
+    <form method="post" action="{{ url_for('history_clear') }}" onsubmit="return confirm('Delete all scans and their report files? Running scans are kept.');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-outline-danger btn-sm"><i class="bi bi-trash3"></i> Clear all history</button></form>
+  </div>
+  {% endif %}
 </div>
 {% if scans %}
+<form id="h-delete" method="post" action="{{ url_for('history_delete') }}" onsubmit="return confirm('Delete the selected scans and their report files?');">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <div class="card se-card">
   <div class="se-panel-head"><h2 class="h6">Scans</h2></div>
   <div class="table-responsive"><table class="table table-hover align-middle mb-0 se-table">
-    <thead><tr><th>#</th><th>Target</th><th>Status</th><th>Created (UTC)</th><th>Duration</th><th>Pages</th><th>Artifacts</th><th>High</th><th></th></tr></thead>
+    <thead><tr><th><input class="form-check-input m-0" type="checkbox" id="h-select-all" aria-label="Select all scans"></th><th>#</th><th>Target</th><th>Status</th><th>Created (UTC)</th><th>Duration</th><th>Pages</th><th>Artifacts</th><th>High</th><th></th></tr></thead>
     <tbody>
     {% for s in scans %}
+    {% set busy = s.status in ('queued', 'running') %}
     <tr>
+      <td><input class="form-check-input m-0" type="checkbox" name="scan_ids" value="{{ s.id }}" aria-label="Select scan #{{ s.id }}"{% if busy %} disabled title="Still running"{% endif %}></td>
       <td class="se-data">{{ s.id }}</td>
       <td class="text-break se-data"><a href="{{ url_for('scan_page', scan_id=s.id) }}">{{ short(s.normalized_url or s.url, 70) }}</a></td>
       <td><span class="badge status-{{ s.status }}">{{ s.status }}</span></td>
@@ -28,5 +40,6 @@
     </tbody>
   </table></div>
 </div>
+</form>
 {% else %}<p class="text-secondary">No scans yet. <a href="{{ url_for('index') }}">Start one.</a></p>{% endif %}
 {% endblock %}

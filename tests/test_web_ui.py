@@ -9,11 +9,14 @@ from tests import _setup  # noqa: F401  (must come first: points SNAKEEYES_DATA 
 
 import os
 import re
+import shutil
+import tempfile
 import unittest
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from html.parser import HTMLParser
 from pathlib import Path
+from unittest import mock
 from urllib.parse import urlsplit
 
 from snakeeyes import config
@@ -759,6 +762,7 @@ class CsrfTokenTest(WebUITestBase):
         return {
             "/": [self.url_for("start_scan")],
             "/settings": [self.url_for("settings")],
+            "/history": [self.url_for("history_delete"), self.url_for("history_clear")],
             self.scan_path("running"): [self.url_for("cancel", scan_id=running)],
             self.scan_path("completed"): [self.url_for("rescan", scan_id=completed),
                                           self.url_for("delete", scan_id=completed)],
@@ -1390,14 +1394,17 @@ class ShellFlashTest(WebUITestBase):
 
 
 # the history table header labels, in order (the last column is unlabelled)
-HISTORY_HEADERS = ["#", "Target", "Status", "Created (UTC)", "Duration", "Pages", "Artifacts", "High", ""]
+# the first column holds the select checkboxes, the last one the Open buttons
+HISTORY_HEADERS = ["", "#", "Target", "Status", "Created (UTC)", "Duration", "Pages", "Artifacts", "High", ""]
+HISTORY_DANGER_BUTTONS = ["Delete selected", "Clear all history"]
 # the fields inside the collapsed Advanced options section (plus every src_<source>)
 INDEX_ADVANCED_FIELDS = ("min_enrich_level", "max_scripts", "timeout", "max_enrich_per_type", "enrich_time_budget",
                          "enrich_depth2", "har")
 INDEX_URL_PLACEHOLDER = "https://suspicious-site.example/login"
 INDEX_STEPS = ("Scope & crawl", "Extract", "Prioritise", "Enrich", "Graph & report")  # the "How it works" steps
 SETTINGS_CARDS = ("Optional API keys", "Scan defaults", "Default enrichment sources")
-DANGER_BUTTON_CLASSES = ("btn-danger", "btn-outline-danger")  # only the scan page's Delete action uses these
+# btn-danger is never used; btn-outline-danger only on the scan page's Delete and the history page's two delete buttons
+DANGER_BUTTON_CLASSES = ("btn-danger", "btn-outline-danger")
 
 
 def panel_titles(page: Page) -> dict:
@@ -1428,8 +1435,8 @@ class SimplePageStructureTest(WebUITestBase):
         return card
 
     def test_page_header_and_no_danger_buttons(self):
-        """One page header at the top of the content area with the page's only h1, and no btn-danger /
-        btn-outline-danger on these pages."""
+        """One page header at the top of the content area with the page's only h1. No btn-danger anywhere, and
+        btn-outline-danger only on the history page's two delete buttons, inside its page header."""
         for kind, (path, status, title) in self.simple_pages().items():
             with self.subTest(page=kind):
                 page = self.fetch_page(path, status=status)
@@ -1449,8 +1456,15 @@ class SimplePageStructureTest(WebUITestBase):
                     self.assertIn(title, h1s[0].text())
                 else:
                     self.assertEqual(h1s[0].text(), title)
-                for cls in DANGER_BUTTON_CLASSES:
-                    self.assertEqual(page.class_counts[cls], 0, f"{cls} rendered on {kind}")
+                self.assertEqual(page.class_counts["btn-danger"], 0, f"btn-danger rendered on {kind}")
+                outline = page.with_class("btn-outline-danger")
+                if kind == "history":
+                    self.assertEqual([b.text() for b in outline], HISTORY_DANGER_BUTTONS)
+                    for b in outline:
+                        self.assertEqual(b.tag, "button")
+                        self.assertIs(b.closest(cls="se-page-actions").closest(cls="se-page-head"), heads[0])
+                else:
+                    self.assertEqual(outline, [], f"btn-outline-danger rendered on {kind}")
 
     def test_index_structure(self):
         """The url input group, form switches, collapsed Advanced options and the two side cards."""
@@ -1518,8 +1532,9 @@ class SimplePageStructureTest(WebUITestBase):
                 self.assertLessEqual(len(a.find(cls="se-data").text()), 38, f"recent scan URL not shortened: {a}")
 
     def test_history_structure(self):
-        """The nine header labels, the "Scans" title row as the card's first child, outline Open buttons and status
-        badges for the fixture scans."""
+        """The header labels, the "Scans" title row as the card's first child, a select checkbox per row (disabled
+        for a running scan), outline Open buttons and status badges for the fixture scans, and the two delete
+        forms."""
         page = self.fetch_page("/history")
         tables = page.find_all("table")
         self.assertEqual(len(tables), 1, f"tables on the history page: {tables}")
@@ -1533,19 +1548,40 @@ class SimplePageStructureTest(WebUITestBase):
         self.assertEqual(first.text(), "Scans")
         self.assertIsNotNone(table.closest(cls="table-responsive"), "history table is not in .table-responsive")
 
+        with self.subTest(check="delete forms"):
+            delete_forms = page.forms_to(self.url_for("history_delete"))
+            self.assertEqual(len(delete_forms), 1, f"delete-selected forms: {page.forms}")
+            self.assertIs(table.closest("form"), delete_forms[0].node, "the table is not inside the delete form")
+            self.assertIn("confirm(", delete_forms[0].node.get("onsubmit") or "")
+            submit = page.root.find("button", form=delete_forms[0].node.get("id"))
+            self.assertIsNotNone(submit, "no Delete selected button targets the form")
+            self.assertEqual(submit.text(), "Delete selected")
+            clear_forms = page.forms_to(self.url_for("history_clear"))
+            self.assertEqual(len(clear_forms), 1, f"clear-all forms: {page.forms}")
+            self.assertIn("confirm(", clear_forms[0].node.get("onsubmit") or "")
+            self.assertIsNone(clear_forms[0].node.closest("form"), "nested form")
+            select_all = page.element("h-select-all")
+            self.assertIsNotNone(select_all)
+            self.assertEqual((select_all.tag, select_all.get("type"), select_all.get("name")), ("input", "checkbox", None))
+
         rows = {}
         for tr in table.find("tbody").find_all("tr"):
             cells = tr.find_all("td")
             self.assertEqual(len(cells), len(HISTORY_HEADERS), f"cells in history row: {cells}")
-            rows[cells[0].text()] = tr
+            rows[cells[1].text()] = tr
         for fixture, info in self.scans.items():
             with self.subTest(fixture=fixture):
                 tr = rows.get(str(info["id"]))
                 self.assertIsNotNone(tr, f"fixture scan {info['id']} missing from the history page")
                 href = self.scan_path(fixture)
                 cells = tr.find_all("td")
-                self.assertEqual([a.get("href") for a in cells[1].find_all("a")], [href], "Target link")
-                badges = cells[2].find_all(cls="badge")
+                boxes = cells[0].find_all("input")
+                self.assertEqual(len(boxes), 1, f"select controls: {boxes}")
+                self.assertEqual((boxes[0].get("type"), boxes[0].get("name"), boxes[0].get("value")),
+                                 ("checkbox", "scan_ids", str(info["id"])))
+                self.assertEqual(boxes[0].has("disabled"), info["status"] == "running", "select checkbox state")
+                self.assertEqual([a.get("href") for a in cells[2].find_all("a")], [href], "Target link")
+                badges = cells[3].find_all(cls="badge")
                 self.assertEqual(len(badges), 1, f"status badges: {badges}")
                 self.assertIn(f"status-{info['status']}", badges[0].classes)
                 self.assertEqual(badges[0].text(), info["status"])
@@ -1876,6 +1912,141 @@ class ScanPageStructureTest(WebUITestBase):
             self.assertEqual(page.forms_to(self.url_for(endpoint, scan_id=scan_id)), [], f"{endpoint} form shown")
         self.assertEqual(page.class_counts["btn-danger"] + page.class_counts["btn-outline-danger"], 0)
         self.assertEqual(page.find_all("button", data_bs_toggle="tab"), [], "tabs on the running page")
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Delete routes: run against their own database and folders, because renumbering the shared test database would
+# shift the scan ids every other test in this module relies on.
+# ----------------------------------------------------------------------------------------------------------------------
+class HistoryDeleteRouteTest(unittest.TestCase):
+    """Delete selected, Clear all history, the scan page's Delete and the renumbering at GUI start."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="snakeeyes_webdel_"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.db = self.tmp / "web.db"
+        self.exports = self.tmp / "exports"
+        self.hars = self.tmp / "har_uploads"
+        self.exports.mkdir()
+        self.hars.mkdir()
+        for target, value in (("snakeeyes.storage.DB_PATH", self.db), ("snakeeyes.web.EXPORT_DIR", self.exports),
+                              ("snakeeyes.web.HAR_DIR", self.hars)):
+            patcher = mock.patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.store = Storage()
+        self.addCleanup(self.store.close)
+        self.assertEqual(Path(self.store.path), self.db, "the delete tests must not use the shared database")
+
+    def add_scans(self, count: int) -> None:
+        for n in range(1, count + 1):
+            self.assertEqual(create_completed_scan(self.store, f"https://s{n}.example/", []), n)
+
+    def start_app(self):
+        self.app = create_app()
+        self.client = self.app.test_client()
+
+    def ids(self) -> list[int]:
+        return sorted(s["id"] for s in self.store.list_scans(1000))
+
+    def urls(self) -> list[str]:
+        return [s["url"] for s in sorted(self.store.list_scans(1000), key=lambda s: s["id"])]
+
+    def token(self) -> str:
+        page = Page(self.client.get("/settings", base_url=BASE_URL).get_data(as_text=True))
+        return page.forms_to("/settings")[0].named("csrf_token")[0].value
+
+    def post(self, path: str, data: dict) -> tuple[int, list]:
+        """POST, follow the redirect, and return (final status, flash texts)."""
+        resp = self.client.post(path, base_url=BASE_URL, data=data, follow_redirects=True)
+        page = Page(resp.get_data(as_text=True))
+        return resp.status_code, [n.text() for n in page.find_all(role="alert")]
+
+    def test_delete_selected_renumbers_scans_and_their_folders(self):
+        self.add_scans(5)
+        for n in range(1, 6):
+            (self.exports / f"scan_{n}").mkdir()
+            (self.exports / f"scan_{n}" / "origin").write_text(f"scan_{n}")
+        self.start_app()
+        status, flashes = self.post("/history/delete", {"csrf_token": self.token(),
+                                                        "scan_ids": ["2", "4", "abc", "-1"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(flashes, ["2 scans deleted."])
+        self.assertEqual(self.ids(), [1, 2, 3])
+        self.assertEqual(self.urls(), ["https://s1.example/", "https://s3.example/", "https://s5.example/"])
+        # the folders of scans 3 and 5 moved with their new numbers
+        self.assertEqual({p.name: (p / "origin").read_text() for p in self.exports.iterdir()},
+                         {"scan_1": "scan_1", "scan_2": "scan_3", "scan_3": "scan_5"})
+
+    def test_running_scan_is_skipped_and_numbers_close_later(self):
+        self.add_scans(3)
+        self.start_app()
+        running = create_running_scan(self.store, "https://s4.example/")
+        _, flashes = self.post("/history/delete", {"csrf_token": self.token(), "scan_ids": ["1", str(running)]})
+        self.assertEqual(flashes, ["Scan #1 deleted. Skipped #4 (still running)."])
+        self.assertEqual(self.ids(), [2, 3, 4])
+
+    def test_clear_all_history(self):
+        self.add_scans(3)
+        self.start_app()
+        _, flashes = self.post("/history/clear", {"csrf_token": self.token()})
+        self.assertEqual(flashes, ["All scans deleted."])
+        self.assertEqual(self.ids(), [])
+        _, flashes = self.post("/history/clear", {"csrf_token": self.token()})
+        self.assertEqual(flashes, ["The history is already empty."])
+        self.assertEqual(self.store.create_scan("https://n.example/", "https://n.example/",
+                                                ScanConfig(url="https://n.example/")), 1)
+
+    def test_post_without_a_valid_csrf_token_deletes_nothing(self):
+        self.add_scans(2)
+        self.start_app()
+        self.token()  # the session now holds a token; neither request below sends it
+        for path, data in (("/history/delete", {"scan_ids": ["1"]}), ("/history/clear", {}),
+                           ("/history/clear", {"csrf_token": "wrong"}), ("/scan/1/delete", {})):
+            with self.subTest(path=path, data=data):
+                resp = self.client.post(path, base_url=BASE_URL, data=data)
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(self.ids(), [1, 2])
+
+    def test_nothing_selected(self):
+        self.add_scans(1)
+        self.start_app()
+        _, flashes = self.post("/history/delete", {"csrf_token": self.token(), "scan_ids": ["abc"]})
+        self.assertEqual(flashes, ["No scans selected."])
+        self.assertEqual(self.ids(), [1])
+
+    def test_scan_page_delete_renumbers(self):
+        self.add_scans(3)
+        self.start_app()
+        resp = self.client.post("/scan/2/delete", base_url=BASE_URL, data={"csrf_token": self.token()})
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(resp.headers["Location"].endswith("/history"), resp.headers["Location"])
+        self.assertEqual(self.ids(), [1, 2])
+        self.assertEqual(self.urls(), ["https://s1.example/", "https://s3.example/"])
+
+    def test_scan_page_delete_refuses_a_running_scan(self):
+        self.add_scans(1)
+        self.start_app()
+        running = create_running_scan(self.store, "https://s2.example/")
+        _, flashes = self.post(f"/scan/{running}/delete", {"csrf_token": self.token()})
+        self.assertEqual(flashes, ["Cancel the running scan first."])
+        self.assertEqual(self.ids(), [1, 2])
+
+    def test_gui_start_closes_gaps(self):
+        self.add_scans(3)
+        # deleted while scan 3 was busy: the gap stays
+        self.store.delete_scans([2], busy={3}, export_dir=self.exports, har_dir=self.hars)
+        self.assertEqual(self.ids(), [1, 3])
+        self.start_app()
+        self.assertEqual(self.ids(), [1, 2])
+        self.assertEqual(self.urls(), ["https://s1.example/", "https://s3.example/"])
+
+    def test_gui_start_keeps_gaps_when_a_scan_was_left_running(self):
+        self.add_scans(3)
+        self.store.delete_scans([2], busy={3}, export_dir=self.exports, har_dir=self.hars)
+        self.store.update_scan(3, status="running")  # may still be running in another window
+        self.start_app()
+        self.assertEqual(self.ids(), [1, 3])
 
 
 if __name__ == "__main__":
