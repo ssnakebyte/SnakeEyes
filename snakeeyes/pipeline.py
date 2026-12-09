@@ -1,4 +1,4 @@
-"""Pipeline orchestrator: wires the ten SnakeEyes modules together (thesis flowchart, Fig. 3.6)."""
+"""Pipeline orchestrator: runs the SnakeEyes modules in order for one scan."""
 from __future__ import annotations
 
 import re

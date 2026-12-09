@@ -1,4 +1,4 @@
-"""Module 6 - Prioritization Algorithm: transparent, rule-based scoring (no ML).
+"""Prioritization Algorithm: transparent, rule-based scoring (no ML).
 
 score = base[type] + source + context + uniqueness + pivotability + type-specific adjustments - noise
 The result is clamped to 0..100 and mapped to the five levels in ``config.LEVEL_THRESHOLDS``.

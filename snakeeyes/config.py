@@ -1,7 +1,7 @@
 """Central configuration for SnakeEyes.
 
-All scoring weights live in ``SCORING`` so they can be tuned (and documented in
-the thesis) without touching the algorithm code.
+All scoring weights live in ``SCORING`` so they can be tuned without touching the
+algorithm code. docs/scoring.md explains each weight.
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ MAX_ENDPOINT_ARTIFACTS = 400  # safety cap per scan for "endpoint" artifacts
 MAX_TECH_HOSTS = 8  # DNS/TLS collection is limited to this many in-scope hosts
 
 # --------------------------------------------------------------------------
-# Priority levels (thesis 3.4.3 / Table 2.4)
+# Priority levels
 # --------------------------------------------------------------------------
 LEVELS = ["low", "medium-low", "medium", "medium-high", "high"]
 LEVEL_THRESHOLDS = [(80, "high"), (60, "medium-high"), (40, "medium"), (20, "medium-low"), (0, "low")]
@@ -104,7 +104,7 @@ CDN_NETWORKS = (
 )
 
 # --------------------------------------------------------------------------
-# Scoring table (thesis 3.4.3 module 6, Table 2.4).
+# Scoring table (see docs/scoring.md).
 # score = base[type] + source + context + uniqueness + pivot - noise  (clamped 0..100)
 # --------------------------------------------------------------------------
 SCORING = {
@@ -143,12 +143,12 @@ SCORING = {
         "freemail": 8, "mobile_phone": 5, "comment_keyword": 15, "credit_string": 20,
         "username_telegram": 10, "tls_self_signed": 10, "txt_record": 5, "robots_disallow": 10,
         # v1.3
-        "target_parent_domain": 20,   # registered (parent) domain of the target host (konteks)
-        "lookalike_domain": 35,       # domain whose name is nearly identical to the target's (keunikan / pivot)
-        "download_external": 15,      # downloadable file hosted on a different domain than the page (keunikan)
-        "download_lure": 20,          # lure wording near the file: "disable antivirus", "run as administrator" (konteks)
-        "records_with_id": 35,        # personal records that include ID / card numbers (keunikan)
-        "records_contact": 20,        # personal records with contact data only (keunikan)
+        "target_parent_domain": 20,   # registered (parent) domain of the target host (context)
+        "lookalike_domain": 35,       # domain whose name is nearly identical to the target's (uniqueness / pivot)
+        "download_external": 15,      # downloadable file hosted on a different domain than the page (uniqueness)
+        "download_lure": 20,          # lure wording near the file: "disable antivirus", "run as administrator" (context)
+        "records_with_id": 35,        # personal records that include ID / card numbers (uniqueness)
+        "records_contact": 20,        # personal records with contact data only (uniqueness)
     },
     "noise": {
         "common_domain": 40, "shared_cdn_ip": 15, "private_ip": 20, "placeholder_email": 30,

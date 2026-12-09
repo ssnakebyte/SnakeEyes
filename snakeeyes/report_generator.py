@@ -1,4 +1,4 @@
-"""Module 10 - Report Generator: JSON, CSV, HTML and PDF investigation reports."""
+"""Report Generator: JSON, CSV, HTML and PDF investigation reports."""
 from __future__ import annotations
 
 import copy

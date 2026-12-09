@@ -1,6 +1,6 @@
 {
   "name": "sim_site",
-  "description": "Harmless lab 'bank login' with planted OPSEC artifacts. Priorities are the analyst's expected levels (thesis Table 2.4 reasoning), assigned independently of the tool's output.",
+  "description": "Harmless lab 'bank login' with planted OPSEC artifacts. Priorities are the analyst's expected levels, assigned independently of the tool's output.",
   "seed_url": "http://127.0.0.1:8099/",
   "settings": {
     "allow_private": true,

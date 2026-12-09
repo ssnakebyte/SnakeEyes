@@ -1,4 +1,4 @@
-"""Module 3 - Crawler: scope-bounded BFS crawl that yields one CrawlResult per fetched resource."""
+"""Crawler: scope-bounded BFS crawl that yields one CrawlResult per fetched resource."""
 from __future__ import annotations
 
 import re

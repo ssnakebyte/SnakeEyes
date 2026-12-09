@@ -1,4 +1,4 @@
-"""Module 8 - Evidence Storage (SQLite) with provenance validation."""
+"""Evidence Storage (SQLite) with provenance validation."""
 from __future__ import annotations
 
 import sqlite3

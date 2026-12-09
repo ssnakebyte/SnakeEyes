@@ -1,6 +1,6 @@
 # Graph usefulness survey (SnakeEyes) - template
 
-Use this with investigators / classmates after they have used the relationship graph on the same scan.
+Use this with users after they have used the relationship graph on the same scan.
 Run the same tasks on a **baseline** (raw list of URLs and artifacts, e.g. the CSV export) and on the **graph**, and compare.
 
 ## Tasks (time each one, in seconds)

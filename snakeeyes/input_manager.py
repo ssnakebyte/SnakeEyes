@@ -1,4 +1,4 @@
-"""Module 1 - Input Manager: receive, validate and normalise the target URL."""
+"""Input Manager: receive, validate and normalise the target URL."""
 from __future__ import annotations
 
 import re

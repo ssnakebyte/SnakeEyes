@@ -1,4 +1,4 @@
-"""Module 7 - Enrichment Engine: pivot on medium+ priority artifacts using public sources."""
+"""Enrichment Engine: pivot on medium+ priority artifacts using public sources."""
 from __future__ import annotations
 
 import threading

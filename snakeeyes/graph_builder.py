@@ -1,4 +1,4 @@
-"""Module 9 - Graph Builder: relationship graph (NetworkX) with provenance on every edge."""
+"""Graph Builder: relationship graph (NetworkX) with provenance on every edge."""
 from __future__ import annotations
 
 import json

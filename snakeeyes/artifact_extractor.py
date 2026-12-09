@@ -1,4 +1,4 @@
-"""Module 5 - Artifact Extractor: regex + DOM analysis of HTML, JS, headers and text.
+"""Artifact Extractor: regex + DOM analysis of HTML, JS, headers and text.
 
 v1.1 false-positive controls (found by scanning a real benign web app):
   * third-party "vendor" libraries (licence banner, .min.js, source maps, huge minified bundles) are detected;

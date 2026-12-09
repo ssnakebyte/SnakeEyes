@@ -1,4 +1,4 @@
-"""Module 2 - Scope Manager: decides what the crawler may touch."""
+"""Scope Manager: decides what the crawler may touch."""
 from __future__ import annotations
 
 import ipaddress

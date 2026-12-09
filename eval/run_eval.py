@@ -1,4 +1,4 @@
-"""SnakeEyes evaluation harness (thesis section 3.5).
+"""SnakeEyes evaluation harness.
 
 Runs SnakeEyes against ground-truth targets and reports:
   * coverage / recall, precision, F1 (overall and per artifact type)

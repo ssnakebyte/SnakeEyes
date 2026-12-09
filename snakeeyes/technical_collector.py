@@ -1,4 +1,4 @@
-"""Module 4 - Technical Data Collector: HTTP, DNS and TLS information."""
+"""Technical Data Collector: HTTP, DNS and TLS information."""
 from __future__ import annotations
 
 import socket
